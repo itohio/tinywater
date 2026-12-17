@@ -16,6 +16,8 @@ tinygo build -target=pico -size short .         # the RP2040 image
 tinygo build -target=pico -print-allocs=tinywater .   # every heap allocation in the app: all in setup
 ```
 
+Plan: the same waterer will later drive ultrasonic humidifier blocks for the terrarium (no code yet).
+
 The UI is [tinygui](https://github.com/itohio/tinygui), required at a pushed commit.
 
 

@@ -1,10 +1,6 @@
 package app
 
 import (
-	"image/color"
-	"strconv"
-	"unsafe"
-
 	ui "github.com/itohio/tinygui"
 	"github.com/itohio/tinygui/container"
 	"github.com/itohio/tinygui/layout"
@@ -19,67 +15,13 @@ const (
 	barHeight = 8
 )
 
-var white = color.RGBA{R: 255, G: 255, B: 255, A: 255}
-
-// Draw draws the bar: a frame, the sensor level as a line, and a tick for
-// each threshold. The selected bar is framed twice and the threshold being
-// edited is a full-height line.
-func (w *Waterer) Draw(ctx ui.Context) {
-	x, y := ctx.DisplayPos()
-	d := ctx.D()
-	y += 4
-	ui.VLine(d, x, y+1, barHeight-2, white)
-	ui.VLine(d, x+barWidth-1, y+1, barHeight-2, white)
-	if w.Selected() {
-		ui.VLine(d, x+1, y, barHeight, white)
-		ui.VLine(d, x+barWidth-2, y, barHeight, white)
-	}
-	low := int16(w.cfg.Low(w.index) * barWidth)
-	if w.Selected() && !w.setHighTh {
-		ui.VLine(d, x+low, y, barHeight, white)
-	} else {
-		ui.VLine(d, x+low, y+4, 2, white)
-	}
-	high := int16(w.cfg.High(w.index) * barWidth)
-	if w.Selected() && w.setHighTh {
-		ui.VLine(d, x+high, y, barHeight, white)
-	} else {
-		ui.VLine(d, x+high, y+2, 2, white)
-	}
-	ui.HLine(d, x, y+4, int16(w.LastVal*barWidth), white)
-}
-
-// SetSelected selects or deselects the bar; a bar is always selected on its
-// low threshold.
-func (w *Waterer) SetSelected(s bool) {
-	if s {
-		w.setHighTh = false
-	}
-	w.WidgetBase.SetSelected(s)
-}
-
-// Interact edits the thresholds: NEXT and PREV move the one being edited by a
-// hundredth, ENTER switches from the low one to the high one and from the
-// high one leaves the bar.
-func (w *Waterer) Interact(cmd ui.UserCommand) bool {
-	th := &w.cfg.LowThreshold[w.index]
-	if w.setHighTh {
-		th = &w.cfg.HighThreshold[w.index]
-	}
-	switch cmd {
-	case ui.NEXT:
-		*th += 0.01
-	case ui.PREV:
-		*th -= 0.01
-	case ui.ENTER:
-		if w.setHighTh {
-			w.SetSelected(false)
-			return true
-		}
-		w.setHighTh = true
-	}
-	return w.WidgetBase.Interact(cmd)
-}
+// theme is the display's: one colour on dark, and the small font at a line
+// height that puts its baseline ten pixels down.
+var theme = func() ui.Theme {
+	t := *ui.DefaultTheme
+	t.Font, t.LineH = &tinyfont.TomThumb, 13
+	return t
+}()
 
 // Action is what the board has to do after a command that the screen does not
 // handle itself.
@@ -96,7 +38,6 @@ const (
 type Dashboard struct {
 	*container.Base[ui.Widget]
 	Waterers []*Waterer
-	status   [48]byte
 }
 
 // NewDashboard puts the waterers' bars and the status line on one screen.
@@ -106,7 +47,7 @@ func NewDashboard(cfg *Config, ws ...*Waterer) *Dashboard {
 	for _, w := range ws {
 		items = append(items, w)
 	}
-	items = append(items, widget.NewLabel(barWidth, 10, &tinyfont.TomThumb, d.Status, white))
+	items = append(items, newStatusLine(d))
 	d.Base = container.New(barWidth, 0,
 		container.WithLayout[ui.Widget](layout.VList(1)),
 		container.WithChildren(items...),
@@ -114,30 +55,88 @@ func NewDashboard(cfg *Config, ws ...*Waterer) *Dashboard {
 	return d
 }
 
-// Status is the status line: o, or # when watering is on, then for the
-// selected bar [low level high], the three numbers to three places. It is a
-// view of a buffer of the dashboard's own, valid until the next call, so
-// drawing it allocates nothing.
-func (d *Dashboard) Status() string {
-	b := d.status[:0]
-	if d.Waterers[0].Active {
-		b = append(b, '#')
-	} else {
-		b = append(b, 'o')
-	}
+// selected is the bar being edited, nil when none is.
+func (d *Dashboard) selected() *Waterer {
 	for _, w := range d.Waterers {
 		if w.Selected() {
-			b = append(b, " ["...)
-			b = strconv.AppendFloat(b, float64(w.cfg.Low(w.index)), 'f', 3, 32)
-			b = append(b, ' ')
-			b = strconv.AppendFloat(b, float64(w.LastVal), 'f', 3, 32)
-			b = append(b, ' ')
-			b = strconv.AppendFloat(b, float64(w.cfg.High(w.index)), 'f', 3, 32)
-			b = append(b, ']')
-			break
+			return w
 		}
 	}
-	return unsafe.String(&d.status[0], len(b))
+	return nil
+}
+
+// statusLine is the line under the bars: o, or # when watering is on, then for
+// the selected bar [low level high], the three numbers to three places.
+type statusLine struct {
+	ui.WidgetBase
+	d                      *Dashboard
+	sel                    *Waterer
+	marker                 *widget.Label
+	low, level, high       *widget.ValueLabel
+	lowAt, levelAt, highAt int16
+	shifted                shifted
+}
+
+// shifted is a context moved by dx and dy, for a label that starts after the
+// text before it and for the bars, which sit four pixels below their slot.
+type shifted struct {
+	ui.Context
+	dx, dy int16
+}
+
+func (s *shifted) DisplayPos() (int16, int16) {
+	x, y := s.Context.DisplayPos()
+	return x + s.dx, y + s.dy
+}
+
+// Draw draws the bar four pixels below the top of its slot, as the screen
+// always had it.
+func (w *Waterer) Draw(ctx ui.Context) {
+	w.at.Context, w.at.dy = ctx, 4
+	w.ThresholdBar.Draw(&w.at)
+}
+
+// milli is a 0 to 1 number in thousandths, rounded.
+func milli(v float32) int32 { return int32(v*1000 + 0.5) }
+
+func newStatusLine(d *Dashboard) *statusLine {
+	s := &statusLine{WidgetBase: ui.NewWidgetBase(barWidth, 10), d: d}
+	s.marker = widget.NewLabel(barWidth, 10, theme.Font, func() string {
+		if d.Waterers[0].Active {
+			return "#"
+		}
+		return "o"
+	}, theme.FG)
+	three := widget.Format{Decimals: 3}
+	first, mid, last := three, three, three
+	first.Prefix, mid.Prefix, last.Prefix, last.Suffix = " [", " ", " ", "]"
+	size := func(w, h uint16, f widget.Format, get func() int32) *widget.ValueLabel {
+		return widget.NewValueLabel(&theme, w, h, f, get)
+	}
+	s.low = size(barWidth, 10, first, func() int32 { return milli(*s.sel.Low) })
+	s.level = size(barWidth, 10, mid, func() int32 { return milli(s.sel.LastVal) })
+	s.high = size(barWidth, 10, last, func() int32 { return milli(*s.sel.High) })
+	s.lowAt = ui.TextWidth(theme.Font, "o")
+	s.levelAt = s.lowAt + ui.TextWidth(theme.Font, " [0.000")
+	s.highAt = s.levelAt + ui.TextWidth(theme.Font, " 0.000")
+	return s
+}
+
+// Draw draws the marker and, with a bar selected, its three numbers, each
+// where the text before it ends.
+func (s *statusLine) Draw(ctx ui.Context) {
+	s.marker.Draw(ctx)
+	if s.sel = s.d.selected(); s.sel == nil {
+		return
+	}
+	s.shifted.Context = ctx
+	for _, p := range [...]struct {
+		l  *widget.ValueLabel
+		at int16
+	}{{s.low, s.lowAt}, {s.level, s.levelAt}, {s.high, s.highAt}} {
+		s.shifted.dx = p.at
+		p.l.Draw(&s.shifted)
+	}
 }
 
 // Handle gives a command to the screen and says what the board must do if the

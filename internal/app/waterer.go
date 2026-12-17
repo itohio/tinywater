@@ -3,7 +3,7 @@ package app
 import (
 	"time"
 
-	ui "github.com/itohio/tinygui"
+	"github.com/itohio/tinygui/widget"
 )
 
 // Pump is one pump's output pin. machine.Pin is one.
@@ -14,27 +14,25 @@ type Pump interface {
 }
 
 // Waterer watches one soil sensor and runs its pump between two thresholds,
-// and is the bar that shows it (Draw, in ui.go).
+// and is the bar that shows it: a ThresholdBar over its sensor level, whose
+// marks are the pump's thresholds in the config.
 type Waterer struct {
-	ui.WidgetBase
-	cfg       *Config
-	Active    bool // watering is switched on (LONG_UP)
-	index     byte // which pump's thresholds in cfg
-	read      func() uint16
-	pump      Pump
-	LastVal   float32 // the sensor, smoothed, 0 to 1
-	setHighTh bool    // the bar edits the high threshold, not the low one
+	*widget.ThresholdBar[float32]
+	cfg     *Config
+	Active  bool // watering is switched on (LONG_UP)
+	index   byte // which pump's thresholds in cfg
+	read    func() uint16
+	pump    Pump
+	LastVal float32 // the sensor, smoothed, 0 to 1
+	at      shifted
 }
 
 // NewWaterer makes pump n's waterer. read returns the sensor's ADC value.
 func NewWaterer(n byte, read func() uint16, pump Pump, cfg *Config) *Waterer {
-	return &Waterer{
-		WidgetBase: ui.NewWidgetBase(barWidth, barHeight),
-		cfg:        cfg,
-		index:      n,
-		read:       read,
-		pump:       pump,
-	}
+	w := &Waterer{cfg: cfg, index: n, read: read, pump: pump}
+	w.ThresholdBar = widget.NewThresholdBar(&theme, barWidth, barHeight, 0, 1, 0.01,
+		&cfg.LowThreshold[n], &cfg.HighThreshold[n], func() float32 { return w.LastVal })
+	return w
 }
 
 // Sample mixes one sensor reading into LastVal: a tenth new, nine tenths old.

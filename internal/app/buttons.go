@@ -27,44 +27,28 @@ const (
 //	down    NEXT, over 1 s LONG_DOWN
 //	select  ENTER, over 1 s ESC
 type Buttons struct {
-	deb    *gesture.Debouncer
-	downAt [3]uint32
+	holds *gesture.HoldTiers
 }
 
 // NewButtons makes the decoder; the buttons start released.
 func NewButtons() Buttons {
-	return Buttons{deb: gesture.NewDebouncer(3, debounceMs)}
+	return Buttons{holds: gesture.NewHoldTiers(3, debounceMs, longMs, resetMs)}
+}
+
+// commands is the command of each button for a hold in each tier; the last
+// tier of a button that has fewer repeats its last command.
+var commands = [3][3]ui.UserCommand{
+	BtnUp:     {ui.PREV, ui.LONG_UP, ui.RESET},
+	BtnDown:   {ui.NEXT, ui.LONG_DOWN, ui.LONG_DOWN},
+	BtnSelect: {ui.ENTER, ui.ESC, ui.ESC},
 }
 
 // Poll takes the levels (bit i set when button i is down) at nowMs and
 // returns the command a release completes, if any.
 func (b *Buttons) Poll(down uint8, nowMs uint32) (ui.UserCommand, bool) {
-	e, ok := b.deb.Poll(down, nowMs)
+	r, ok := b.holds.Poll(down, nowMs)
 	if !ok {
 		return ui.IDLE, false
 	}
-	if e.Pressed {
-		b.downAt[e.Button] = e.AtMs
-		return ui.IDLE, false
-	}
-	held := e.AtMs - b.downAt[e.Button]
-	switch e.Button {
-	case BtnUp:
-		switch {
-		case held > resetMs:
-			return ui.RESET, true
-		case held > longMs:
-			return ui.LONG_UP, true
-		}
-		return ui.PREV, true
-	case BtnDown:
-		if held > longMs {
-			return ui.LONG_DOWN, true
-		}
-		return ui.NEXT, true
-	}
-	if held > longMs {
-		return ui.ESC, true
-	}
-	return ui.ENTER, true
+	return commands[r.Button][r.Tier], true
 }

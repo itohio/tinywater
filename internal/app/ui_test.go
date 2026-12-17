@@ -67,20 +67,51 @@ func (r *screenRig) press(cmds ...ui.UserCommand) {
 	}
 }
 
-// golden compares a render with the picture the app drew before the port
-// (testdata/before-*, taken from itohio/tinywater 870e01e on the tinygui it
-// pinned).
-func golden(t *testing.T, name, got string) {
+// statusRow is the first pixel row of the status line (four bars of nine
+// pixels).
+const statusRow = 40
+
+func readPicture(t *testing.T, file string) []string {
 	t.Helper()
-	want, err := os.ReadFile(filepath.Join("testdata", "before-"+name+".txt"))
+	b, err := os.ReadFile(filepath.Join("testdata", file))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != string(want) {
-		gl, wl := strings.Split(got, "\n"), strings.Split(string(want), "\n")
-		for i := range wl {
-			if gl[i] != wl[i] {
-				t.Fatalf("%s differs from the picture before the port at row %d:\n got %s\nwant %s", name, i, gl[i], wl[i])
+	return strings.Split(string(b), "\n")
+}
+
+// golden compares a render with the picture kept for it (testdata/screen-*,
+// the screen as the three library pieces draw it) and with the picture the
+// app drew before the port (testdata/before-*, taken from itohio/tinywater
+// 870e01e on the tinygui it pinned): the status line is the same pixel for
+// pixel, and in each row of the bars every lit pixel is within one column of
+// a lit pixel of the old picture and the other way round, because the library's
+// bar puts a mark at fraction times (width - 1), the old one at fraction times
+// width.
+func golden(t *testing.T, name, got string) {
+	t.Helper()
+	if want := strings.Join(readPicture(t, "screen-"+name+".txt"), "\n"); got != want {
+		t.Fatalf("%s differs from testdata/screen-%s.txt", name, name)
+	}
+	gl, bl := strings.Split(got, "\n"), readPicture(t, "before-"+name+".txt")
+	near := func(row string, x int) bool {
+		for i := max(x-1, 0); i <= min(x+1, len(row)-1); i++ {
+			if row[i] == '#' {
+				return true
+			}
+		}
+		return false
+	}
+	for y := range bl {
+		if y >= statusRow {
+			if gl[y] != bl[y] {
+				t.Fatalf("%s: the status line differs from the picture before the port at row %d:\n got %s\nwant %s", name, y, gl[y], bl[y])
+			}
+			continue
+		}
+		for x := 0; x < len(bl[y]); x++ {
+			if gl[y][x] == '#' && !near(bl[y], x) || bl[y][x] == '#' && !near(gl[y], x) {
+				t.Fatalf("%s: row %d column %d moved by more than a pixel since before the port", name, y, x)
 			}
 		}
 	}
@@ -140,18 +171,6 @@ func TestEscLeavesTheBar(t *testing.T) {
 	r.press(ui.NEXT, ui.ENTER, ui.ESC)
 	if r.d.Waterers[0].Selected() {
 		t.Fatal("ESC did not deselect the bar")
-	}
-}
-
-func TestStatusLine(t *testing.T) {
-	r := newScreen()
-	if got := r.d.Status(); got != "o" {
-		t.Fatalf("idle status %q, want %q", got, "o")
-	}
-	r.d.Waterers[0].Active = true
-	r.press(ui.NEXT, ui.NEXT) // select the second bar
-	if got, want := r.d.Status(), "# [0.500 0.550 0.650]"; got != want {
-		t.Fatalf("status %q, want %q", got, want)
 	}
 }
 
@@ -237,4 +256,22 @@ func TestWriteRenders(t *testing.T) {
 	write("5-row2-high-edited", r)
 	r.d.Waterers[0].Active = true
 	write("6-active-marker", r)
+}
+
+func TestThresholdsNeverCross(t *testing.T) {
+	r := newScreen()
+	r.press(ui.NEXT, ui.ENTER) // first bar, low threshold 0.5, high 0.65
+	for range 30 {
+		r.press(ui.NEXT) // up to the high threshold and past it
+	}
+	if lo, hi := r.cfg.LowThreshold[0], r.cfg.HighThreshold[0]; lo > hi {
+		t.Fatalf("low threshold %v went above the high one %v", lo, hi)
+	}
+	r.press(ui.ENTER)
+	for range 300 {
+		r.press(ui.NEXT) // the high threshold up past the top
+	}
+	if hi := r.cfg.HighThreshold[0]; hi > 1 {
+		t.Fatalf("high threshold %v went above 1", hi)
+	}
 }
