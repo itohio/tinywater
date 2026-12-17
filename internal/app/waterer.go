@@ -24,7 +24,6 @@ type Waterer struct {
 	read    func() uint16
 	pump    Pump
 	LastVal float32 // the sensor, smoothed, 0 to 1
-	at      shifted
 }
 
 // NewWaterer makes pump n's waterer. read returns the sensor's ADC value.

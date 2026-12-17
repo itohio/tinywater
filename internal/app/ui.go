@@ -45,7 +45,7 @@ func NewDashboard(cfg *Config, ws ...*Waterer) *Dashboard {
 	d := &Dashboard{Waterers: ws}
 	items := make([]ui.Widget, 0, len(ws)+1)
 	for _, w := range ws {
-		items = append(items, w)
+		items = append(items, ui.Shift(w, 0, 4)) // the bar sits four pixels below its slot
 	}
 	items = append(items, newStatusLine(d))
 	d.Base = container.New(barWidth, 0,
@@ -66,34 +66,13 @@ func (d *Dashboard) selected() *Waterer {
 }
 
 // statusLine is the line under the bars: o, or # when watering is on, then for
-// the selected bar [low level high], the three numbers to three places.
+// the selected bar [low level high], the three numbers to three places. Alone,
+// the marker is drawn; with a bar selected, the row of it and the numbers.
 type statusLine struct {
 	ui.WidgetBase
-	d                      *Dashboard
-	sel                    *Waterer
-	marker                 *widget.Label
-	low, level, high       *widget.ValueLabel
-	lowAt, levelAt, highAt int16
-	shifted                shifted
-}
-
-// shifted is a context moved by dx and dy, for a label that starts after the
-// text before it and for the bars, which sit four pixels below their slot.
-type shifted struct {
-	ui.Context
-	dx, dy int16
-}
-
-func (s *shifted) DisplayPos() (int16, int16) {
-	x, y := s.Context.DisplayPos()
-	return x + s.dx, y + s.dy
-}
-
-// Draw draws the bar four pixels below the top of its slot, as the screen
-// always had it.
-func (w *Waterer) Draw(ctx ui.Context) {
-	w.at.Context, w.at.dy = ctx, 4
-	w.ThresholdBar.Draw(&w.at)
+	d      *Dashboard
+	marker *widget.Label
+	row    *container.Base[ui.Widget]
 }
 
 // milli is a 0 to 1 number in thousandths, rounded.
@@ -101,42 +80,43 @@ func milli(v float32) int32 { return int32(v*1000 + 0.5) }
 
 func newStatusLine(d *Dashboard) *statusLine {
 	s := &statusLine{WidgetBase: ui.NewWidgetBase(barWidth, 10), d: d}
-	s.marker = widget.NewLabel(barWidth, 10, theme.Font, func() string {
+	mark := func() string {
 		if d.Waterers[0].Active {
 			return "#"
 		}
 		return "o"
-	}, theme.FG)
-	three := widget.Format{Decimals: 3}
-	first, mid, last := three, three, three
-	first.Prefix, mid.Prefix, last.Prefix, last.Suffix = " [", " ", " ", "]"
-	size := func(w, h uint16, f widget.Format, get func() int32) *widget.ValueLabel {
-		return widget.NewValueLabel(&theme, w, h, f, get)
 	}
-	s.low = size(barWidth, 10, first, func() int32 { return milli(*s.sel.Low) })
-	s.level = size(barWidth, 10, mid, func() int32 { return milli(s.sel.LastVal) })
-	s.high = size(barWidth, 10, last, func() int32 { return milli(*s.sel.High) })
-	s.lowAt = ui.TextWidth(theme.Font, "o")
-	s.levelAt = s.lowAt + ui.TextWidth(theme.Font, " [0.000")
-	s.highAt = s.levelAt + ui.TextWidth(theme.Font, " 0.000")
+	newMark := func() *widget.Label {
+		return widget.NewLabel(uint16(ui.TextWidth(theme.Font, "o")), 10, theme.Font, mark, theme.FG)
+	}
+	s.marker = newMark()
+	// shown is the number of the selected bar, 0 while none is
+	shown := func(of func(*Waterer) float32) func() int32 {
+		return func() int32 {
+			if w := d.selected(); w != nil {
+				return milli(of(w))
+			}
+			return 0
+		}
+	}
+	value := func(prefix, suffix string, of func(*Waterer) float32) ui.Widget {
+		return widget.NewFitValueLabel(&theme, widget.Format{Decimals: 3, Prefix: prefix, Suffix: suffix}, shown(of))
+	}
+	s.row = container.New(barWidth, 10, container.WithLayout[ui.Widget](layout.HList(0)),
+		container.WithChildren[ui.Widget](newMark(),
+			value(" [", "", func(w *Waterer) float32 { return *w.Low }),
+			value(" ", "", func(w *Waterer) float32 { return w.LastVal }),
+			value(" ", "]", func(w *Waterer) float32 { return *w.High })))
 	return s
 }
 
-// Draw draws the marker and, with a bar selected, its three numbers, each
-// where the text before it ends.
+// Draw draws the marker and, with a bar selected, its three numbers after it.
 func (s *statusLine) Draw(ctx ui.Context) {
-	s.marker.Draw(ctx)
-	if s.sel = s.d.selected(); s.sel == nil {
+	if s.d.selected() == nil {
+		s.marker.Draw(ctx)
 		return
 	}
-	s.shifted.Context = ctx
-	for _, p := range [...]struct {
-		l  *widget.ValueLabel
-		at int16
-	}{{s.low, s.lowAt}, {s.level, s.levelAt}, {s.high, s.highAt}} {
-		s.shifted.dx = p.at
-		p.l.Draw(&s.shifted)
-	}
+	s.row.Draw(ctx)
 }
 
 // Handle gives a command to the screen and says what the board must do if the
