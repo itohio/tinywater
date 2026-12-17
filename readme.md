@@ -1,5 +1,23 @@
 # Automatic Plant Watering
 
+Four soil sensors, four pumps, a grow light and a 128 by 64 OLED with three buttons. A pump runs while its sensor reads above the high threshold until it falls below the low one, by day only (the first nine hours of every twenty-four after power-up). The thresholds are set on the screen and kept in flash.
+
+| button | short | held over 1 s | held over 5 s |
+|---|---|---|---|
+| up | previous bar / lower the threshold | watering on or off | restart |
+| down | next bar / raise the threshold | save the thresholds | |
+| select | open a bar, then switch to its high threshold, then leave | leave | |
+
+The code is in two parts: `main.go` is the board (pins, buses, the display and one 10 ms loop, TinyGo only) and `internal/app` is everything else (watering, the screen, the buttons, the saved config), which runs on the host:
+
+```sh
+go test ./...                                   # host tests, with the pixels of every screen
+tinygo build -target=pico -size short .         # the RP2040 image
+tinygo build -target=pico -print-allocs=tinywater .   # every heap allocation in the app: all in setup
+```
+
+The UI is [tinygui](https://github.com/itohio/tinygui), required at a pushed commit.
+
 
 ## Using RP2040
 

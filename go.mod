@@ -3,7 +3,7 @@ module github.com/itohio/tinywater
 go 1.23.4
 
 require (
-	github.com/itohio/tinygui v0.0.0-20250504200023-de030edd07a5
+	github.com/itohio/tinygui v0.0.0-20261217135551-194a78c0f6b0
 	tinygo.org/x/drivers v0.31.0
 	tinygo.org/x/tinyfont v0.6.0
 )
