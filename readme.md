@@ -21,6 +21,10 @@ Plan: the same waterer will later drive ultrasonic humidifier blocks for the ter
 The UI is [tinygui](https://github.com/itohio/tinygui), required at a pushed commit.
 
 
+## Articles
+
+- [tinygui demos: a small screen in a few lines of TinyGo](https://itohi.com/blog/tinygui-small-screen-demos/)
+
 ## Using RP2040
 
 ## Using DAPLINK instead of STM-LINK v2
